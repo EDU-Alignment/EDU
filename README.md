@@ -17,12 +17,12 @@ Place the model weights and tokenizers in the directories below, or update the p
 
 ## Training
 
-The default command prepares OpenOrca prompts and trains for three rounds per seed (42, 123, 2027) on four GPUs.
+Set one training seed in [config-edu-dpo.yaml](config-edu-dpo.yaml), for example `seed: 42`. Keep `data_seed` fixed to reuse the same prompt splits across runs.
 
 ```bash
 python run_edu_dpo.py train
 ```
 
-To run only seed 42, use `python run_edu_dpo.py train --seeds 42`.
+This command prepares the OpenOrca prompts and runs three rounds for the configured seed. Each round generates candidates, ranks them with PairRM, computes EDU signals, filters pairs, and trains with EDU-weighted DPO.
 
-Final models are saved to `runs/seed<seed>/round3/model/`.
+With `seed: 42`, the final model is saved to `runs/seed42/round3/model/`.

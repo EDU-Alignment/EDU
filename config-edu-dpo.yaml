@@ -1,5 +1,5 @@
 current_model: ./models/Llama-3.1-8B-Instruct
-seeds: [42, 123, 2027]
+seed: 42
 data_seed: 42
 gpus: 4
 
