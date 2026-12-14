@@ -64,7 +64,7 @@ train:
   save_steps: 50
   bf16: true
   dpo_beta: 0.1
-  deepspeed: deepspeed_zero3.json
+  deepspeed: configs/deepspeed_zero3.json
   optim: adamw_torch_fused
   max_length: 3096
 

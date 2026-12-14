@@ -25,17 +25,17 @@ def main():
     parser.add_argument(
         "--config",
         type=str,
-        default="config-edu-dpo.yaml",
+        default="configs/config-edu-dpo.yaml",
     )
     parser.add_argument(
         "--in-path",
         type=str,
-        default="data/candidates_round3.jsonl",
+        default="runs/candidates_round3.jsonl",
     )
     parser.add_argument(
         "--out-path",
         type=str,
-        default="data/candidates_round3.filtered.jsonl",
+        default="runs/candidates_round3.filtered.jsonl",
     )
     args = parser.parse_args()
 

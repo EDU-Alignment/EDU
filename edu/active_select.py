@@ -6,7 +6,7 @@ import torch
 import yaml
 from tqdm import tqdm
 
-from utils import batch_approx_drift_scores, load_lm, read_jsonl, set_seed, write_jsonl
+from edu.utils import batch_approx_drift_scores, load_lm, read_jsonl, set_seed, write_jsonl
 
 
 def _entropy_from_prob(p):

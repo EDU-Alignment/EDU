@@ -14,7 +14,7 @@ from transformers import (
     TrainerCallback,
 )
 
-from utils import set_seed, read_jsonl
+from edu.utils import set_seed, read_jsonl
 
 def build_pairs_for_trl(rows: List[Dict[str, Any]], min_pref: float = 0.0) -> Dataset:
 

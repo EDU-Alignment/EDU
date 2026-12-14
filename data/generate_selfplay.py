@@ -1,7 +1,7 @@
 import argparse, yaml, torch, os, json
 from datetime import timedelta
 from tqdm import tqdm
-from utils import set_seed, read_jsonl, load_lm, batched_generate
+from edu.utils import set_seed, read_jsonl, load_lm, batched_generate
 
 
 def _gen_all(tok, model, prompts, K, gen_cfg, bs, max_inp, desc, chat_tpl):

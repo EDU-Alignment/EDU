@@ -56,7 +56,7 @@ def saved_model(path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("stage", choices=["train", "eval"], help="train includes prompt preparation, eval runs EvalScope")
-    ap.add_argument("--config", type=Path, default=HERE / "config-edu-dpo.yaml")
+    ap.add_argument("--config", type=Path, default=HERE / "configs" / "config-edu-dpo.yaml")
     ap.add_argument("--output", type=Path, default=HERE / "runs")
     ap.add_argument("--round", "--start-round", dest="round_index", type=int, choices=(1, 2, 3),
                     help="run only this round, overriding round_index")
@@ -117,6 +117,8 @@ def main():
             saved = yaml.safe_load(config.read_text(encoding="utf-8"))
             saved.pop("seeds", None)
             saved.setdefault("dpo_ref_model", saved.get("current_model"))
+            if saved != params and saved.get("train", {}).get("deepspeed") == "deepspeed_zero3.json":
+                saved["train"]["deepspeed"] = "configs/deepspeed_zero3.json"
             if saved != params:
                 raise ValueError(f"Config differs in {work}. Use a new --output to avoid mixing runs.")
         if saved_model(model):
@@ -131,8 +133,8 @@ def main():
     shard = shards[r - 1]
     if not shard.is_file() or not shard.stat().st_size:
         prompts = data / "prompts_60000.jsonl"
-        call(py, "data_prep.py", "--out", prompts, "--num", 60000, "--seed", cfg["data_seed"])
-        call(py, "split_prompts.py", "--infile", prompts, "--shard_size", 20000,
+        call(py, "-m", "data.data_prep", "--out", prompts, "--num", 60000, "--seed", cfg["data_seed"])
+        call(py, "-m", "data.split_prompts", "--infile", prompts, "--shard_size", 20000,
              "--seed", cfg["data_seed"], "--out_a", shards[0], "--out_b", shards[1], "--out_c", shards[2])
 
     cands = work / "candidates.jsonl"
@@ -140,14 +142,14 @@ def main():
     prefs = work / "preferences.jsonl"
     selected = work / "selected.jsonl"
     call("torchrun", "--standalone", f"--nproc_per_node={gpu_count}",
-         "generate_selfplay_touchrun.py", "--config", config, "--prompts", shard,
+         "--module", "data.generate_selfplay", "--config", config, "--prompts", shard,
          "--out", cands, "--phase", "both", "--resume")
-    call(py, "filter_candidates_token_only.py", "--config", config, "--in-path", cands,
+    call(py, "-m", "data.filter_candidates", "--config", config, "--in-path", cands,
          "--out-path", filtered)
-    call(py, "judge_eval_pairrm.py", "--config", config, "--cands", filtered, "--out", prefs)
-    call(py, "active_select.py", "--config", config, "--round-index", r,
+    call(py, "-m", "data.judge_pairrm", "--config", config, "--cands", filtered, "--out", prefs)
+    call(py, "-m", "edu.active_select", "--config", config, "--round-index", r,
          "--prefs", prefs, "--out", selected)
-    call("deepspeed", f"--num_gpus={gpu_count}", "train_dpo_edu.py",
+    call("deepspeed", f"--num_gpus={gpu_count}", "--module", "edu.train_dpo_edu",
          "--config", config, "--prefs", selected, "--save-dir", model)
     if not args.dry_run:
         if not saved_model(model):

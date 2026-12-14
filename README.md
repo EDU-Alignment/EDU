@@ -12,7 +12,7 @@ Place the model you want to train in `./models/Llama-3.1-8B-Instruct/` and PairR
 
 ## Training
 
-Training proceeds one round at a time. To start round 2, use the following settings in [config-edu-dpo.yaml](config-edu-dpo.yaml).
+Training proceeds one round at a time. To start round 2, use the following settings in [configs/config-edu-dpo.yaml](configs/config-edu-dpo.yaml).
 
 ```yaml
 round_index: 2
