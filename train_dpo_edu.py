@@ -567,7 +567,7 @@ def main():
 
     model = load_model_no_quant(cfg["current_model"], move_to=None)
 
-    kl_ref_path = cfg["current_model"]
+    kl_ref_path = cfg.get("dpo_ref_model") or cfg["current_model"]
     ref_model = load_model_no_quant(kl_ref_path, move_to=local_device)
     ref_model.eval()
     for p in ref_model.parameters():

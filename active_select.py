@@ -69,16 +69,14 @@ def select(cfg, rows, round_index, batch_size=None):
     if not (tau > 0 and drift_lambda >= 0 and bs > 0):
         raise ValueError("Check the temperature, drift_lambda, and batch size.")
     current = cfg["current_model"]
-    lagged = cfg.get("ref_model", current)
-    if (round_index == 1) != (current == lagged):
-        raise ValueError("Only round 1 should share the current and lagged checkpoint.")
+    lagged = cfg.get("ref_model") or current
     rows = list(eligible_pairs(rows, float(active["min_pref"])))
     if not rows:
         raise ValueError("No preference pairs passed the common filter.")
 
     device = "cuda:0" if torch.cuda.is_available() else "cpu"
     tok, model = load_lm(current, device=device, prefer_device_map=False)
-    if round_index == 1:
+    if current == lagged:
         tok_lag, model_lag = tok, model
     else:
         lag_device = "cuda:1" if torch.cuda.device_count() >= 2 else device
@@ -98,8 +96,9 @@ def select(cfg, rows, round_index, batch_size=None):
                 (d[i], cur[i], lag[i]), (d[i+1], cur[i+1], lag[i+1]), tau, drift_lambda
             ))
 
+    filtering = [(0.0, 0.0, u) for _, _, u in signals] if round_index == 1 else signals
     mask = percentile_mask(
-        signals, float(active.get("raw_clip_low_percentile", 2)),
+        filtering, float(active.get("raw_clip_low_percentile", 2)),
         float(active.get("raw_clip_high_percentile", 98)),
     )
     kept = []

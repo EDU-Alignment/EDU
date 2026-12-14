@@ -1,8 +1,8 @@
 import argparse
+import json
 import shlex
 import subprocess
 import sys
-from copy import deepcopy
 from pathlib import Path
 
 import yaml
@@ -10,14 +10,47 @@ import yaml
 HERE = Path(__file__).resolve().parent
 
 
-def round_config(base, run, r):
-    cfg = deepcopy(base)
+def round_config(base, args):
+    cfg = dict(base)
+    for name in ("round_index", "current_model", "ref_model", "dpo_ref_model"):
+        value = getattr(args, name)
+        if value is not None:
+            cfg[name] = value
+    r = cfg.get("round_index", 1)
+    if type(r) is not int or r not in (1, 2, 3):
+        raise ValueError("round_index must be 1, 2 or 3.")
     cfg["round_index"] = r
-    cfg["current_model"] = base["current_model"] if r == 1 else str(run / f"round{r-1}" / "model")
-    cfg["ref_model"] = base["current_model"] if r <= 2 else str(run / f"round{r-2}" / "model")
+    if args.stage == "eval":
+        return cfg
     if r == 1:
-        cfg["edu"].update(alpha_E=0.0, alpha_D=0.0)
+        cfg["edu"] = dict(base["edu"], alpha_E=0.0, alpha_D=0.0)
+        if cfg.get("ref_model") is None:
+            cfg["ref_model"] = cfg.get("current_model")
+    if cfg.get("dpo_ref_model") is None:
+        cfg["dpo_ref_model"] = cfg.get("current_model")
+    for name in ("current_model", "ref_model", "dpo_ref_model"):
+        if not isinstance(cfg.get(name), str) or not cfg[name].strip():
+            raise ValueError(f"Set {name} for round {r} in the YAML or pass --{name.replace('_', '-')}.")
     return cfg
+
+
+def saved_model(path):
+    def present(file):
+        return file.is_file() and file.stat().st_size > 0
+
+    if not present(path / "config.json") or not present(path / "tokenizer_config.json"):
+        return False
+    for name in ("model.safetensors", "pytorch_model.bin"):
+        if present(path / name):
+            return True
+        index = path / (name + ".index.json")
+        if present(index):
+            try:
+                parts = set(json.loads(index.read_text(encoding="utf-8"))["weight_map"].values())
+            except (ValueError, KeyError, AttributeError, TypeError):
+                return False
+            return bool(parts) and all(present(path / part) for part in parts)
+    return False
 
 
 def main():
@@ -25,14 +58,23 @@ def main():
     ap.add_argument("stage", choices=["train", "eval"], help="train includes prompt preparation, eval runs EvalScope")
     ap.add_argument("--config", type=Path, default=HERE / "config-edu-dpo.yaml")
     ap.add_argument("--output", type=Path, default=HERE / "runs")
-    ap.add_argument("--start-round", type=int, choices=(1, 2, 3), default=1)
+    ap.add_argument("--round", "--start-round", dest="round_index", type=int, choices=(1, 2, 3),
+                    help="run only this round, overriding round_index")
+    ap.add_argument("--current-model", help="checkpoint to train and generate five candidates")
+    ap.add_argument("--ref-model", help="EDU comparison checkpoint for the other two candidates")
+    ap.add_argument("--dpo-ref-model", help="frozen DPO reference, defaults to current_model")
     ap.add_argument("--dry-run", action="store_true", help="print commands without executing or writing files")
     args = ap.parse_args()
     cfg = yaml.safe_load(args.config.read_text(encoding="utf-8"))
     if not isinstance(cfg, dict) or "seeds" in cfg or type(cfg.get("seed")) is not int:
         ap.error("Set a single integer seed in the YAML config, e.g. seed: 42.")
-    seed = cfg["seed"]
-    out = args.output.resolve()
+    try:
+        params = round_config(cfg, args)
+    except ValueError as exc:
+        ap.error(str(exc))
+    r = params["round_index"]
+    seed = params["seed"]
+    out = args.output.expanduser().resolve()
     data = out / "prompts"
     py = sys.executable
     gpu_count = int(cfg["gpus"])
@@ -47,63 +89,70 @@ def main():
         if not args.dry_run:
             subprocess.run(argv, cwd=HERE, check=True)
 
+    work = out / f"seed{seed}" / f"round{r}"
+    model = work / "model"
+    print(f"Seed {seed}, round {r} only", flush=True)
+    if args.stage == "eval":
+        if not args.dry_run and not saved_model(model):
+            raise FileNotFoundError(model)
+        ev = cfg["eval"]
+        results = work / "eval"
+        call("evalscope", "eval", "--model", model, "--model-id", f"edu_dpo_s{seed}_r{r}",
+             "--datasets", "hellaswag", "gsm8k", "truthful_qa", "mmlu", "bbh",
+             "--limit", ev["evalscope_limit"], "--eval-batch-size", ev["batch_size"],
+             "--model-args", '{"precision":"torch.float16"}',
+             "--generation-config", '{"max_tokens":%d}' % ev["max_new_tokens"],
+             "--work-dir", results / "evalscope")
+        return
+
+    print(f"Current model: {params['current_model']}", flush=True)
+    print(f"EDU reference: {params['ref_model']}", flush=True)
+    print(f"Frozen DPO reference: {params['dpo_ref_model']}", flush=True)
+    if r > 1 and params["current_model"] == params["ref_model"]:
+        print("The two EDU models are identical. Disagreement and drift will be zero.", flush=True)
+
+    config = work / "round.yaml"
+    if not args.dry_run:
+        if config.exists():
+            saved = yaml.safe_load(config.read_text(encoding="utf-8"))
+            saved.pop("seeds", None)
+            saved.setdefault("dpo_ref_model", saved.get("current_model"))
+            if saved != params:
+                raise ValueError(f"Config differs in {work}. Use a new --output to avoid mixing runs.")
+        if saved_model(model):
+            print(f"Already trained: {model}")
+            return
+        if model.exists() and any(model.iterdir()):
+            raise ValueError(f"Incomplete model in {model}. Use a different --output to keep existing files.")
+        work.mkdir(parents=True, exist_ok=True)
+        config.write_text(yaml.safe_dump(params, sort_keys=False), encoding="utf-8")
+
     shards = [data / f"shard_{s}.jsonl" for s in "abc"]
-    if args.stage == "train":
-        if not all(p.is_file() and p.stat().st_size for p in shards):
-            prompts = data / "prompts_60000.jsonl"
-            call(py, "data_prep.py", "--out", prompts, "--num", 60000, "--seed", cfg["data_seed"])
-            call(py, "split_prompts.py", "--infile", prompts, "--shard_size", 20000,
-                 "--seed", cfg["data_seed"], "--out_a", shards[0], "--out_b", shards[1], "--out_c", shards[2])
+    shard = shards[r - 1]
+    if not shard.is_file() or not shard.stat().st_size:
+        prompts = data / "prompts_60000.jsonl"
+        call(py, "data_prep.py", "--out", prompts, "--num", 60000, "--seed", cfg["data_seed"])
+        call(py, "split_prompts.py", "--infile", prompts, "--shard_size", 20000,
+             "--seed", cfg["data_seed"], "--out_a", shards[0], "--out_b", shards[1], "--out_c", shards[2])
 
-    run = out / f"seed{seed}"
-    for r in range(args.start_round, 4):
-        work = run / f"round{r}"
-        model = work / "model"
-        params = round_config(cfg, run, r)
-        print(f"\nSeed {seed}, round {r}: current / DPO reference = {params['current_model']}, "
-              f"lagged = {params['ref_model']}", flush=True)
-        if args.stage == "eval":
-            if not args.dry_run and not (model / "config.json").is_file():
-                raise FileNotFoundError(model)
-            ev = cfg["eval"]
-            results = work / "eval"
-            call("evalscope", "eval", "--model", model, "--model-id", f"edu_dpo_s{seed}_r{r}",
-                 "--datasets", "hellaswag", "gsm8k", "truthful_qa", "mmlu", "bbh",
-                 "--limit", ev["evalscope_limit"], "--eval-batch-size", ev["batch_size"],
-                 "--model-args", '{"precision":"torch.float16"}',
-                 "--generation-config", '{"max_tokens":%d}' % ev["max_new_tokens"],
-                 "--work-dir", results / "evalscope")
-            continue
-
-        config = work / "round.yaml"
-        if not args.dry_run:
-            if r > 1 and not (Path(params["current_model"]) / "config.json").is_file():
-                raise FileNotFoundError(params["current_model"])
-            if config.exists():
-                saved = yaml.safe_load(config.read_text(encoding="utf-8"))
-                saved.pop("seeds", None)
-                if saved != params:
-                    raise ValueError(f"Config differs in {work}. Use a new --output to avoid mixing runs.")
-            if (model / "config.json").is_file():
-                print(f"Already trained: {model}")
-                continue
-            work.mkdir(parents=True, exist_ok=True)
-            config.write_text(yaml.safe_dump(params, sort_keys=False), encoding="utf-8")
-
-        cands = work / "candidates.jsonl"
-        filtered = work / "filtered.jsonl"
-        prefs = work / "preferences.jsonl"
-        selected = work / "selected.jsonl"
-        call("torchrun", "--standalone", f"--nproc_per_node={gpu_count}",
-             "generate_selfplay_touchrun.py", "--config", config, "--prompts", shards[r-1],
-             "--out", cands, "--phase", "both", "--resume")
-        call(py, "filter_candidates_token_only.py", "--config", config, "--in-path", cands,
-             "--out-path", filtered)
-        call(py, "judge_eval_pairrm.py", "--config", config, "--cands", filtered, "--out", prefs)
-        call(py, "active_select.py", "--config", config, "--round-index", r,
-             "--prefs", prefs, "--out", selected)
-        call("deepspeed", f"--num_gpus={gpu_count}", "train_dpo_edu.py",
-             "--config", config, "--prefs", selected, "--save-dir", model)
+    cands = work / "candidates.jsonl"
+    filtered = work / "filtered.jsonl"
+    prefs = work / "preferences.jsonl"
+    selected = work / "selected.jsonl"
+    call("torchrun", "--standalone", f"--nproc_per_node={gpu_count}",
+         "generate_selfplay_touchrun.py", "--config", config, "--prompts", shard,
+         "--out", cands, "--phase", "both", "--resume")
+    call(py, "filter_candidates_token_only.py", "--config", config, "--in-path", cands,
+         "--out-path", filtered)
+    call(py, "judge_eval_pairrm.py", "--config", config, "--cands", filtered, "--out", prefs)
+    call(py, "active_select.py", "--config", config, "--round-index", r,
+         "--prefs", prefs, "--out", selected)
+    call("deepspeed", f"--num_gpus={gpu_count}", "train_dpo_edu.py",
+         "--config", config, "--prefs", selected, "--save-dir", model)
+    if not args.dry_run:
+        if not saved_model(model):
+            raise RuntimeError(f"Missing model files after training: {model}")
+        print(f"Round {r} complete. Model saved to {model}", flush=True)
 
 
 if __name__ == "__main__":

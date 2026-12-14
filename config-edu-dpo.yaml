@@ -1,4 +1,7 @@
+round_index: 1
 current_model: ./models/Llama-3.1-8B-Instruct
+ref_model: null
+dpo_ref_model: null
 seed: 42
 data_seed: 42
 gpus: 4
