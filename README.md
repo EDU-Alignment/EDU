@@ -8,16 +8,11 @@ Run from the repository root with Python 3.10+ and CUDA.
 python -m pip install -r requirements.txt
 ```
 
-Place the model weights and tokenizers in the directories below, or update the paths in [config-edu-dpo.yaml](config-edu-dpo.yaml).
-
-| Model | Default directory |
-| --- | --- |
-| Llama 3.1 8B Instruct | `./models/Llama-3.1-8B-Instruct` |
-| PairRM | `./models/PairRM-hf` |
+Place the model you want to train in `./models/Llama-3.1-8B-Instruct/` and PairRM in `./models/PairRM-hf/`. Keep each tokenizer alongside its model.
 
 ## Training
 
-Each call trains **one round for one seed**. Edit [config-edu-dpo.yaml](config-edu-dpo.yaml) before each run. This example starts round 2.
+Training proceeds one round at a time. To start round 2, use the following settings in [config-edu-dpo.yaml](config-edu-dpo.yaml).
 
 ```yaml
 round_index: 2
