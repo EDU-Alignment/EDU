@@ -1,0 +1,71 @@
+current_model: ./models/Llama-3.1-8B-Instruct
+seeds: [42, 123, 2027]
+data_seed: 42
+gpus: 4
+
+prompt:
+  use_chat_template: true
+
+gen:
+  max_new_tokens: 512
+  max_input_length: 2688
+  batch_size: 128
+  do_sample: true
+  temperature: 1.0
+  top_p: 1.0
+  use_ref_vs_cur: true
+  cur_profiles:
+    - &sample {temperature: 1.0, top_p: 1.0, do_sample: true}
+    - *sample
+    - *sample
+    - *sample
+    - *sample
+  ref_profiles:
+    - *sample
+    - *sample
+
+judge:
+  pairrm_model: ./models/PairRM-hf
+  pairrm_max_length: 2048
+  pairrm_source_max_length: 1224
+  pairrm_device: cuda:0
+  batch_size: 512
+  pairrm_micro_batch: 64
+  answer_trunc_chars: 2000
+
+active:
+  min_pref: 0.55
+  max_input_length: 4096
+  batch_size: 128
+  pref_calib_tau: 1.5
+  drift_lambda: 0.5
+  raw_clip_low_percentile: 2
+  raw_clip_high_percentile: 98
+
+edu:
+  alpha_E: 0.3
+  alpha_U: 0.1
+  alpha_D: 0.2
+  w_min: 0.5
+  w_max: 1.5
+
+train:
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 8
+  learning_rate: 5.0e-7
+  num_train_epochs: 1
+  max_steps: 300
+  logging_steps: 1
+  save_strategy: steps
+  save_total_limit: 6
+  save_steps: 50
+  bf16: true
+  dpo_beta: 0.1
+  deepspeed: deepspeed_zero3.json
+  optim: adamw_torch_fused
+  max_length: 3096
+
+eval:
+  batch_size: 128
+  max_new_tokens: 1024
+  evalscope_limit: 1000

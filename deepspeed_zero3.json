@@ -1,0 +1,22 @@
+{
+  "train_micro_batch_size_per_gpu": "auto",
+  "gradient_accumulation_steps": "auto",
+  "train_batch_size": "auto",
+  "bf16": { "enabled": "auto" },
+  "zero_optimization": {
+    "stage": 3,
+    "stage3_gather_16bit_weights_on_model_save": true,
+
+    "offload_param": { "device": "none" },
+    "offload_optimizer": { "device": "none" },
+
+    "overlap_comm": true,
+    "contiguous_gradients": true,
+
+    "reduce_bucket_size": 32000000,
+    "stage3_prefetch_bucket_size": 32000000,
+
+    "stage3_max_live_parameters": 1000000000
+  },
+  "gradient_clipping": 1.0
+}

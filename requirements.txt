@@ -1,0 +1,14 @@
+torch>=2.2
+transformers>=4.46,<5
+accelerate>=0.33
+datasets>=2.20,<4
+deepspeed
+tensorboard
+llm-blender
+sentencepiece
+protobuf
+pyyaml
+numpy
+tqdm
+
+evalscope
